@@ -17,8 +17,8 @@ from homeassistant.components.valve import (
     ValveEntityFeature,
 )
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import callback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.core import State, callback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import XBeeWatercounterDataUpdateCoordinator
@@ -72,67 +72,50 @@ class XBeeWatercounterValve(XBeeWatercounterEntity, ValveEntity, RestoreEntity):
         self._name = name
         self._number = number
 
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Keep the last valve position even when Home Assistant shows unavailable."""
+        if self.is_opening:
+            position = 100
+        elif self.is_closing:
+            position = 0
+        else:
+            position = self.current_valve_position
+        return RestoredExtraData({ATTR_CURRENT_POSITION: position})
+
+    async def _async_restore_position(self) -> float | None:
+        """Get the position to restore to a restarted device."""
+        if (extra_data := await self.async_get_last_extra_data()) is not None and (
+            position := extra_data.as_dict().get(ATTR_CURRENT_POSITION)
+        ) is not None:
+            return position
+
+        if (old_state := await self.async_get_last_state()) is not None and (
+            position := _position_from_state(old_state)
+        ) is not None:
+            return position
+
+        valve_history = await get_instance(self.hass).async_add_executor_job(
+            partial(
+                history.get_last_state_changes, self.hass, 10, entity_id=self.entity_id
+            )
+        )
+        for old_state in reversed(valve_history.get(self.entity_id, [])):
+            if (position := _position_from_state(old_state)) is not None:
+                return position
+        return None
+
     async def async_added_to_hass(self):
         """Run when entity about to be added."""
         await super().async_added_to_hass()
 
         if self.coordinator.data.get("uptime", 0) > 0:
             self._handle_coordinator_update()
-        else:
-            if (
-                old_state := await self.async_get_last_state()
-            ) is not None and old_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-                if old_state.attributes.get(ATTR_CURRENT_POSITION) is not None:
-                    self._attr_current_valve_position = float(
-                        old_state.attributes[ATTR_CURRENT_POSITION]
-                    )
-                elif old_state.state == STATE_OPEN:
-                    self._attr_current_valve_position = 100
-                elif old_state.state == STATE_CLOSED:
-                    self._attr_current_valve_position = 0
-
-                if old_state.state == STATE_OPENING:
-                    self._attr_current_valve_position = 100
-                elif old_state.state == STATE_CLOSING:
-                    self._attr_current_valve_position = 0
-
-                self._attr_is_opening = False
-                self._attr_is_closing = False
-
-                self.schedule_update_ha_state()
-            else:
-                valve_history = await get_instance(self.hass).async_add_executor_job(
-                    partial(
-                        history.get_last_state_changes,
-                        self.hass,
-                        10,
-                        entity_id=self.entity_id,
-                    )
-                )
-                for old_state in valve_history.get(self.entity_id, []):
-                    if old_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-                        if old_state.attributes.get(ATTR_CURRENT_POSITION) is not None:
-                            self._attr_current_valve_position = float(
-                                old_state.attributes[ATTR_CURRENT_POSITION]
-                            )
-                        elif old_state.state == STATE_OPEN:
-                            self._attr_current_valve_position = 100
-                        elif old_state.state == STATE_CLOSED:
-                            self._attr_current_valve_position = 0
-
-                        if old_state.state == STATE_OPENING:
-                            self._attr_current_valve_position = 100
-                        elif old_state.state == STATE_CLOSING:
-                            self._attr_current_valve_position = 0
-
-                        self._attr_is_opening = False
-                        self._attr_is_closing = False
-
-                        self.schedule_update_ha_state()
-                        break
-
-            if self._attr_current_valve_position is not None:
-                await self._update_device()
+        elif (position := await self._async_restore_position()) is not None:
+            self._attr_current_valve_position = position
+            self._attr_is_opening = False
+            self._attr_is_closing = False
+            await self._update_device()
 
         async def async_update_state(value):
             self._attr_current_valve_position = value
@@ -200,13 +183,13 @@ class XBeeWatercounterValve(XBeeWatercounterEntity, ValveEntity, RestoreEntity):
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         data = self.coordinator.data.get(self._name, {}).get(self._number)
-        if data is None:
+        if not self.coordinator.last_update_success or data is None:
+            super()._handle_coordinator_update()
             return
 
         self._attr_current_valve_position = data["state"]
         self._attr_is_opening = data["is_opening"]
         self._attr_is_closing = data["is_closing"]
-
         self.schedule_update_ha_state()
 
     async def _update_device(self):
@@ -214,3 +197,20 @@ class XBeeWatercounterValve(XBeeWatercounterEntity, ValveEntity, RestoreEntity):
         await self.coordinator.client.async_command(
             "valve", self._number, self._attr_current_valve_position
         )
+
+
+def _position_from_state(state: State) -> float | None:
+    """Get a valve position from a legacy Home Assistant state."""
+    if state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
+    if state.state == STATE_OPENING:
+        return 100
+    if state.state == STATE_CLOSING:
+        return 0
+    if (position := state.attributes.get(ATTR_CURRENT_POSITION)) is not None:
+        return float(position)
+    if state.state == STATE_OPEN:
+        return 100
+    if state.state == STATE_CLOSED:
+        return 0
+    return None

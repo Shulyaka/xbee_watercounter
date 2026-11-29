@@ -1,17 +1,25 @@
 """Test xbee_watercounter."""
 
 import datetime as dt
-from unittest.mock import patch
+from collections.abc import Callable
+from unittest.mock import MagicMock, call, patch
 
 import pytest
-from homeassistant.const import UnitOfVolume
-from homeassistant.core import State
+from homeassistant.components.valve import ATTR_CURRENT_POSITION
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, UnitOfVolume
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import restore_state
 from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
     mock_restore_cache_with_extra_data,
 )
 
 from .conftest import commands
 from .const import IEEE
+
+COUNTER_1 = "sensor.xbee_watercounter_main_unit_xbee_watercounter_1_counter"
+VALVE_1 = "valve.xbee_watercounter_main_unit_xbee_watercounter_1_valve"
 
 
 def test_test(hass):
@@ -94,7 +102,10 @@ def test_1():
     commands["counter"].reset_mock()
 
 
-async def test_init_from_device(hass, data_from_device, test_1, test_config_entry):
+@pytest.mark.usefixtures("data_from_device", "test_1")
+async def test_init_from_device(
+    hass: HomeAssistant, test_config_entry: MockConfigEntry
+) -> None:
     """Test component initialization from device data."""
 
     assert len(commands) == 10
@@ -151,6 +162,17 @@ async def test_init_from_device(hass, data_from_device, test_1, test_config_entr
         ).state
         == "open"
     )
+
+    commands["counter"].reset_mock()
+    commands["uptime"].return_value = -12
+    coordinator = hass.data["xbee_watercounter"][test_config_entry.entry_id]
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert commands["counter"].call_args_list == [
+        call([0, 100]),
+        call([1, 200]),
+        call([2, 300]),
+    ]
 
 
 @pytest.fixture
@@ -328,7 +350,10 @@ async def test_init_from_last_state(
     )
 
 
-async def test_init_from_history(hass, data_from_device, test_config_entry):
+@pytest.mark.usefixtures("data_from_device")
+async def test_init_from_history(
+    hass: HomeAssistant, test_config_entry: MockConfigEntry
+) -> None:
     """Test component initialization from recorder history."""
 
     commands["bind"].reset_mock()
@@ -405,6 +430,12 @@ async def test_init_from_history(hass, data_from_device, test_config_entry):
             )
         ],
     }
+
+    for older_state in (State(COUNTER_1, "0"), State(VALVE_1, "closed")):
+        states[older_state.entity_id].insert(0, older_state)
+        states[older_state.entity_id].append(
+            State(older_state.entity_id, STATE_UNAVAILABLE)
+        )
 
     with patch(
         "homeassistant.components.recorder.history.get_last_state_changes",
@@ -827,3 +858,83 @@ async def test_connection_recovery(hass, data_from_device, test_config_entry):
         ).state
         == "open"
     )
+
+
+@pytest.mark.parametrize(
+    ("uptime", "counter", "positions", "counter_args", "valve_args"),
+    [
+        pytest.param(
+            -20,
+            "2.345",
+            (75, 0, 100),
+            [[0, 2345], [1, 1234], [2, 1234]],
+            [[0, 75], [1, 0], [2, 100]],
+            id="device-restarted",
+        ),
+        pytest.param(
+            1700000000,
+            "1.234",
+            (100, 100, 100),
+            [0, 1, 2],
+            [0, 1, 2],
+            id="device-kept-running",
+        ),
+    ],
+)
+async def test_reload_while_unavailable(
+    hass: HomeAssistant,
+    data_from_device: Callable[[HomeAssistant, str, dict[str, object]], None],
+    test_config_entry: MockConfigEntry,
+    uptime: int,
+    counter: str,
+    positions: tuple[int, int, int],
+    counter_args: list[int | list[int]],
+    valve_args: list[int | list[int]],
+) -> None:
+    """Keep pushed readings through failed setup until the device is reachable."""
+    entry_id = test_config_entry.entry_id
+    coordinator = hass.data["xbee_watercounter"][entry_id]
+    await coordinator.async_refresh()
+    data_from_device(
+        hass,
+        IEEE,
+        {"counter_0": 2345, "valve_0": 75, "closing_1": True, "opening_2": True},
+    )
+    await hass.async_block_till_done()
+
+    valve_ids = [
+        f"valve.xbee_watercounter_main_unit_xbee_watercounter_{channel}_valve"
+        for channel in range(1, 4)
+    ]
+    with patch.dict(commands, bind=MagicMock(side_effect=TimeoutError)):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(COUNTER_1).state == STATE_UNAVAILABLE
+        assert all(
+            hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            for entity_id in valve_ids
+        )
+        await restore_state.RestoreStateData.async_save_persistent_states(hass)
+        await hass.config_entries.async_reload(entry_id)
+        await hass.async_block_till_done()
+        assert test_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    await restore_state.async_get(hass).async_load()
+
+    commands["counter"].reset_mock()
+    commands["valve"].reset_mock()
+    commands["uptime"].return_value = uptime
+    with patch(
+        "homeassistant.components.recorder.history.get_last_state_changes",
+        return_value={},
+    ) as history:
+        assert await hass.config_entries.async_reload(entry_id)
+        await hass.async_block_till_done()
+    history.assert_not_called()
+    assert hass.states.get(COUNTER_1).state == counter
+    assert [
+        hass.states.get(entity_id).attributes[ATTR_CURRENT_POSITION]
+        for entity_id in valve_ids
+    ] == list(positions)
+    assert commands["counter"].call_args_list == [call(args) for args in counter_args]
+    assert commands["valve"].call_args_list == [call(args) for args in valve_args]

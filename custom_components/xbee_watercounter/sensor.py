@@ -171,7 +171,7 @@ class XBeeWatercounterCounterSensor(XBeeWatercounterBaseSensor, RestoreSensor):
                         entity_id=self.entity_id,
                     )
                 )
-                for old_state in sensor_history.get(self.entity_id, []):
+                for old_state in reversed(sensor_history.get(self.entity_id, [])):
                     if old_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
                         self._attr_native_value = (
                             self._reverse_native_unit_conversion(float(old_state.state))
@@ -206,7 +206,11 @@ class XBeeWatercounterCounterSensor(XBeeWatercounterBaseSensor, RestoreSensor):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        if self.coordinator.data.get("uptime", 0) <= 0:
+        if (
+            not self.coordinator.last_update_success
+            or self.coordinator.data.get("uptime", 0) <= 0
+        ):
+            super()._handle_coordinator_update()
             return  # Don't trust the data because the device has rebooted
 
         value = self.coordinator.data.get(self._name)
