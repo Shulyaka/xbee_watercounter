@@ -15,7 +15,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.xbee_watercounter.const import DOMAIN
 

@@ -9,7 +9,7 @@ import logging
 from typing import Any
 
 from homeassistant.components.zha import DOMAIN as ZHA_DOMAIN
-from homeassistant.components.zha.services import SERVICE_ISSUE_ZIGBEE_CLUSTER_COMMAND
+from homeassistant.components.zha.const import ZHAService
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_COMMAND
 from homeassistant.core import HomeAssistant, callback
@@ -192,7 +192,7 @@ class XBeeWatercounterApiClient:
 
         try:
             await self.hass.services.async_call(
-                ZHA_DOMAIN, SERVICE_ISSUE_ZIGBEE_CLUSTER_COMMAND, data, True
+                ZHA_DOMAIN, ZHAService.ISSUE_ZIGBEE_CLUSTER_COMMAND, data, True
             )
             return await future
         finally:
