@@ -5,9 +5,9 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from unittest.mock import MagicMock, call, patch
 
 import pytest
-from homeassistant.components.valve import SERVICE_OPEN_VALVE
+from homeassistant.components.valve import ValveService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -386,9 +386,9 @@ async def test_all_channels_after_reload(
     commands["open"].reset_mock()
     await hass.services.async_call(
         "valve",
-        SERVICE_OPEN_VALVE,
+        ValveService.OPEN,
         {
-            ATTR_ENTITY_ID: [
+            TargetKey.ENTITY_ID: [
                 f"valve.xbee_watercounter_main_unit_xbee_watercounter_{number + 1}_valve"
                 for number in range(3)
             ]
@@ -414,7 +414,7 @@ async def test_all_channels_after_reload(
         await hass.services.async_call(
             DOMAIN,
             "set_value",
-            {ATTR_ENTITY_ID: entity_id, "value": value},
+            {TargetKey.ENTITY_ID: entity_id, "value": value},
             blocking=True,
         )
         await hass.async_block_till_done()

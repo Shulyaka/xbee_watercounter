@@ -6,15 +6,12 @@ from functools import partial
 
 from homeassistant.components.recorder import get_instance, history
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
-    STATE_CLOSED,
-    STATE_CLOSING,
-    STATE_OPEN,
-    STATE_OPENING,
     ValveDeviceClass,
     ValveEntity,
     ValveEntityDescription,
     ValveEntityFeature,
+    ValveEntityStateAttribute,
+    ValveState,
 )
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import State, callback
@@ -81,12 +78,14 @@ class XBeeWatercounterValve(XBeeWatercounterEntity, ValveEntity, RestoreEntity):
             position = 0
         else:
             position = self.current_valve_position
-        return RestoredExtraData({ATTR_CURRENT_POSITION: position})
+        return RestoredExtraData({ValveEntityStateAttribute.CURRENT_POSITION: position})
 
     async def _async_restore_position(self) -> float | None:
         """Get the position to restore to a restarted device."""
         if (extra_data := await self.async_get_last_extra_data()) is not None and (
-            position := extra_data.as_dict().get(ATTR_CURRENT_POSITION)
+            position := extra_data.as_dict().get(
+                ValveEntityStateAttribute.CURRENT_POSITION
+            )
         ) is not None:
             return position
 
@@ -203,14 +202,16 @@ def _position_from_state(state: State) -> float | None:
     """Get a valve position from a legacy Home Assistant state."""
     if state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
         return None
-    if state.state == STATE_OPENING:
+    if state.state == ValveState.OPENING:
         return 100
-    if state.state == STATE_CLOSING:
+    if state.state == ValveState.CLOSING:
         return 0
-    if (position := state.attributes.get(ATTR_CURRENT_POSITION)) is not None:
+    if (
+        position := state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+    ) is not None:
         return float(position)
-    if state.state == STATE_OPEN:
+    if state.state == ValveState.OPEN:
         return 100
-    if state.state == STATE_CLOSED:
+    if state.state == ValveState.CLOSED:
         return 0
     return None
