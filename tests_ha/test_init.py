@@ -5,7 +5,7 @@ from collections.abc import Callable
 from unittest.mock import MagicMock, call, patch
 
 import pytest
-from homeassistant.components.valve import ATTR_CURRENT_POSITION
+from homeassistant.components.valve import ValveEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, UnitOfVolume
 from homeassistant.core import HomeAssistant, State
@@ -933,7 +933,9 @@ async def test_reload_while_unavailable(
     history.assert_not_called()
     assert hass.states.get(COUNTER_1).state == counter
     assert [
-        hass.states.get(entity_id).attributes[ATTR_CURRENT_POSITION]
+        hass.states.get(entity_id).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
         for entity_id in valve_ids
     ] == list(positions)
     assert commands["counter"].call_args_list == [call(args) for args in counter_args]

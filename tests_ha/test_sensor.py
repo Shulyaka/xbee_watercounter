@@ -2,7 +2,7 @@
 
 import datetime as dt
 
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 
 from .conftest import commands
 from .const import IEEE
@@ -37,7 +37,7 @@ async def test_counter(hass, data_from_device, test_config_entry):
         "xbee_watercounter",
         "set_value",
         {
-            ATTR_ENTITY_ID: "sensor.xbee_watercounter_main_unit_xbee_watercounter_1_counter",
+            TargetKey.ENTITY_ID: "sensor.xbee_watercounter_main_unit_xbee_watercounter_1_counter",
             "value": 12.346,
         },
         blocking=True,
