@@ -50,7 +50,8 @@ class XBeeWatercounterApiClient:
         """Initialize the XBee Watercounter API Client."""
 
         self.hass = hass
-        self.device_ieee = device_ieee
+        # ZHA uses lowercase addresses in events and device registry identifiers.
+        self.device_ieee = device_ieee.lower()
         self._cmd_lock = {}
         self._command_tasks: set[asyncio.Task[object]] = set()
         self._cmd_resp_lock = asyncio.Lock()
